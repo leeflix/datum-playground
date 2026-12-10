@@ -1,6 +1,6 @@
 PlaygroundScreen: Screen {
   static path() String => "/"
-  static default() Bool => true
+  static public() Bool => true
   static canSee(ctx: Context) HandlerError!Bool => true
   static title() Words? => "Datum Playground"
   static icon() IconData? => .terminal
