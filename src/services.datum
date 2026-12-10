@@ -1,0 +1,151 @@
+playgroundSlugOk(slug: String) Bool {
+  if slug.length < 4 or slug.length > 32: return false
+  for i in 0..slug.length {
+    b := slug.byteAt(i)
+    ok := (b >= 'a' and b <= 'z') or (b >= '0' and b <= '9') or b == '-' or b == '_'
+    if !ok: return false
+  }
+  return true
+}
+
+playgroundPersistRun(ctx: Context, target: PlaygroundTarget, res: PlaygroundRunResult) HandlerError!PlaygroundRunResult {
+  if !res.ok: return res
+  if res.widgetHtml.length == 0 and res.wasmBase64.length == 0: return res
+  id := res.runId.length > 0 ? res.runId : Random.bytes(8).hex()
+  row := PlaygroundRun(
+    runId: id,
+    target: target.name,
+    stdout: res.stdout,
+    stderr: res.stderr,
+    widgetHtml: res.widgetHtml,
+    widgetCss: res.widgetCss,
+    wasmBase64: res.wasmBase64,
+    jsGlue: res.jsGlue,
+    createdAtSec: clockTime(CLOCK_REALTIME) / NANOSECONDS_PER_SECOND,
+  )
+  saved := ctx.asSystem(() HandlerError!Bool => row.saved())?
+  if !saved: throw .refused(500, ctx.words("Failed to persist playground run."))
+  return res.with(runId: id)
+}
+
+playgroundFrameHtml(run: PlaygroundRun) String {
+  w := Canvas()
+  w.buf.append("<!doctype html>")
+  w.open(.html)
+  w.attribute(.lang, "en")
+  w.body()
+  w.open(.head)
+  w.body()
+  w.open(.meta)
+  w.attribute(.charset, "utf-8")
+  w.body()
+  w.open(.meta)
+  w.attribute(.fieldName, "viewport")
+  w.attribute(.content, "width=device-width, initial-scale=1")
+  w.body()
+  if run.widgetCss.length > 0 {
+    w.open(.style)
+    w.body()
+    w.buf.append(run.widgetCss)
+    w.close(.style)
+  }
+  w.close(.head)
+  w.open(.body)
+  w.body()
+  if run.target == "wasm" and run.jsGlue.length > 0 {
+    w.open(.div)
+    w.attribute(.id, "app")
+    w.body()
+    w.close(.div)
+    w.open(.script)
+    w.attribute(.type, "module")
+    w.attribute(.src, "/run/{run.runId}/out.mjs")
+    w.body()
+    w.close(.script)
+  } else if run.widgetHtml.length > 0 {
+    w.buf.append(run.widgetHtml)
+  }
+  w.close(.body)
+  w.close(.html)
+  return w.html()
+}
+
+PlaygroundApi: Service {
+  fmt(code: String) HandlerError!ApiResponse [public, endpoint(.post, "/api/fmt")] {
+    host := PlaygroundHostClient.tryOpen()
+    if host == null: return ApiResponse.json(503, .object(JsonObject.of(["ok", "error"], [.boolean(false), .text("Playground host runner is not configured.")])))
+    res := host.fmt(code)
+    return ApiResponse.json(200, .object(JsonObject.of(["ok", "code", "stderr", "error"], [.boolean(res.ok), .text(res.stdout), .text(res.stderr), .text(res.error)])))
+  }
+
+  check(code: String, target: String = "cli", deps: [String] = []) HandlerError!ApiResponse [public, endpoint(.post, "/api/check")] {
+    host := PlaygroundHostClient.tryOpen()
+    if host == null: return ApiResponse.json(503, .object(JsonObject.of(["ok", "error"], [.boolean(false), .text("Playground host runner is not configured.")])))
+    res := host.check(code, PlaygroundTarget.parse(target), deps)
+    return ApiResponse.json(200, res.json())
+  }
+
+  run(code: String, target: String = "cli", deps: [String] = []) HandlerError!ApiResponse [public, endpoint(.post, "/api/run")] {
+    host := PlaygroundHostClient.tryOpen()
+    if host == null: return ApiResponse.json(503, .object(JsonObject.of(["ok", "error"], [.boolean(false), .text("Playground host runner is not configured.")])))
+    parsedTarget := PlaygroundTarget.parse(target)
+    res := host.run(code, parsedTarget, deps)
+    stored := playgroundPersistRun(ctx, parsedTarget, res)?
+    return ApiResponse.json(200, stored.json())
+  }
+
+  copilot(prefix: String, suffix: String = "", maxTokens: Int = 48) HandlerError!ApiResponse [public, endpoint(.post, "/api/copilot")] {
+    res := Qwen4CopilotClient.complete(prefix, suffix, maxTokens: maxTokens)
+    return ApiResponse.json(200, res.json())
+  }
+
+  saveSnippet(code: String, target: String = "cli", deps: [String] = [], title: String = "Datum Snippet") HandlerError!ApiResponse [public, endpoint(.post, "/api/snippets")] {
+    if code.trim().length == 0: return ApiResponse.json(400, .object(JsonObject.of(["ok", "error"], [.boolean(false), .text("Cannot share an empty snippet.")])))
+    if code.length > 65_536: return ApiResponse.json(400, .object(JsonObject.of(["ok", "error"], [.boolean(false), .text("Snippet exceeds 64 KiB limit.")])))
+    slug := Random.bytes(5).hex()
+    row := PlaygroundSnippet(
+      slug: slug,
+      title: title.trim().length > 0 ? title.trim() : "Datum Snippet",
+      target: PlaygroundTarget.parse(target).name,
+      depsJson: Json.texts(deps).toText(),
+      code: code,
+      createdAtSec: clockTime(CLOCK_REALTIME) / NANOSECONDS_PER_SECOND,
+    )
+    saved := ctx.asSystem(() HandlerError!Bool => row.saved())?
+    if !saved: return ApiResponse.json(500, .object(JsonObject.of(["ok", "error"], [.boolean(false), .text("Failed to store snippet.")])))
+    return ApiResponse.json(200, .object(JsonObject.of(["ok", "slug"], [.boolean(true), .text(slug)])))
+  }
+
+  getSnippet(slug: String) HandlerError!ApiResponse [public, endpoint(.get, "/api/snippets/:slug")] {
+    if !playgroundSlugOk(slug): return ApiResponse.json(404, .object(JsonObject.of(["ok", "error"], [.boolean(false), .text("Snippet not found.")])))
+    found := ctx.asSystem(() HandlerError!PlaygroundSnippet? => PlaygroundSnippet.query().equal(.slug, slug).first())?
+    if found == null: return ApiResponse.json(404, .object(JsonObject.of(["ok", "error"], [.boolean(false), .text("Snippet not found.")])))
+    return ApiResponse.json(200, .object(JsonObject.of(["ok", "slug", "title", "target", "depsJson", "code"], [.boolean(true), .text(found.slug), .text(found.title), .text(found.target), .text(found.depsJson), .text(found.code)])))
+  }
+
+  runFrame(id: String) HandlerError!ApiResponse [public, endpoint(.get, "/run/:id/frame")] {
+    if !playgroundSlugOk(id): return ApiResponse.text(404, "Run not found")
+    found := ctx.asSystem(() HandlerError!PlaygroundRun? => PlaygroundRun.query().equal(.runId, id).first())?
+    if found == null: return ApiResponse.text(404, "Run not found")
+    return ApiResponse.raw(200, "text/html; charset=utf-8", playgroundFrameHtml(found)).withHeader("X-Frame-Options", "SAMEORIGIN").noStore()
+  }
+
+  runMjs(id: String) HandlerError!ApiResponse [public, endpoint(.get, "/run/:id/out.mjs")] {
+    if !playgroundSlugOk(id): return ApiResponse.text(404, "Run not found")
+    found := ctx.asSystem(() HandlerError!PlaygroundRun? => PlaygroundRun.query().equal(.runId, id).first())?
+    if found == null or found.jsGlue.length == 0: return ApiResponse.text(404, "JS glue not found")
+    return ApiResponse.raw(200, "application/javascript; charset=utf-8", found.jsGlue).noStore()
+  }
+
+  runWasm(id: String) HandlerError!ApiResponse [public, endpoint(.get, "/run/:id/out.wasm")] {
+    if !playgroundSlugOk(id): return ApiResponse.text(404, "Run not found")
+    found := ctx.asSystem(() HandlerError!PlaygroundRun? => PlaygroundRun.query().equal(.runId, id).first())?
+    if found == null or found.wasmBase64.length == 0: return ApiResponse.text(404, "WASM binary not found")
+    decoded := Base64.decode(found.wasmBase64) catch failure {
+      return ApiResponse.text(500, "Invalid stored WASM payload: {failure}")
+    }
+    return ApiResponse.bytes(200, "application/wasm", decoded).noStore()
+  }
+
+  health() ApiResponse [public, endpoint(.get, "/api/health")] => ApiResponse.json(200, .object(JsonObject.of(["ok"], [.boolean(true)])))
+}

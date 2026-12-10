@@ -1,0 +1,5 @@
+.datum/
+out/
+*.wasm.debug
+*.wasm.sizes
+*.wasm.traps

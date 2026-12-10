@@ -1,0 +1,15 @@
+[package]
+name = "workbench"
+description = "Modular Result <- Code IDE workbench components (editor, diagnostics, Qwen4 copilot client, sandboxed runner client, live preview)."
+
+[dependencies]
+kernel = {}
+formats = {}
+secrets = {}
+theme = {}
+widgets = {}
+engine = {}
+web = {}
+server = {}
+integrate = {}
+"workbench-hooks" = {}

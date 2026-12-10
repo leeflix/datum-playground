@@ -1,0 +1,26 @@
+[package]
+name = "datum_playground"
+language = "en"
+
+[dependencies]
+kernel = {}
+formats = {}
+secrets = {}
+theme = {}
+operations = {}
+widgets = {}
+web = {}
+server = {}
+engine = {}
+web-client = {}
+integrate = {}
+workbench = {}
+"workbench-hooks" = {}
+
+[i18n]
+source = "en"
+
+[deploy]
+host = "prod"
+class = "serving"
+memory = "1G"

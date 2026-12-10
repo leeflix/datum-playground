@@ -1,0 +1,395 @@
+workbenchExamplesJson(examples: [PlaygroundExample]) String => Json.array(examples.map((ex: PlaygroundExample) Json => ex.json())).toString()
+
+workbenchInitialTargetLabel(target: PlaygroundTarget) String => match target {
+  .cli => "cli"
+  .wasm => "wasm"
+  .widget => "widget"
+}
+
+WorkbenchView: Widget {
+  examples: [PlaygroundExample]
+  initialExample: PlaygroundExample
+  initialCode: String
+  initialTarget: PlaygroundTarget
+  initialRun: PlaygroundRunResult? = null
+  initialSlug: String? = null
+  copilotAvailable: Bool = true
+  title: Words = "Datum Playground"
+  subtitle: Words = "Result <- Code workbench with Qwen4 Copilot"
+
+  exampleOptions() [DropdownOption<String>] => examples.map((ex: PlaygroundExample) => DropdownOption(
+    value: ex.id,
+    label: ex.title,
+  ))
+
+  targetOptions() [DropdownOption<String>] => [
+    DropdownOption(value: "cli", label: "CLI / Stdout"),
+    DropdownOption(value: "wasm", label: "Browser WASM"),
+    DropdownOption(value: "widget", label: "Datum Widget"),
+  ]
+
+  build(ctx: Context) Widget {
+    run := initialRun
+    hasRun := run != null
+    runOk := run != null and run.ok
+    hasDiags := run != null and run.diagnostics.length > 0
+    hasPreview := run != null and run.ok and (run.widgetHtml.length > 0 or run.wasmBase64.length > 0)
+    previewSrc := run != null and hasPreview ? "/run/{run.runId}/frame" : "about:blank"
+    initialStdout := match {
+      run != null and run.stdout.length > 0 => run.stdout
+      hasRun => "(no stdout)"
+      _ => "Click Run (Cmd+Enter) to compile and execute Datum code in an isolated sandbox."
+    }
+    initialStderr := run != null ? run.stderr : ""
+    initialStatus := match {
+      run == null => "Ready"
+      runOk => "OK"
+      _ => "Error"
+    }
+    initialTiming := run != null ? "compile {run.compileMs} ms · run {run.runMs} ms" : "Ready"
+    initialPermalink := initialSlug != null ? "/?s={initialSlug}" : ""
+
+    toolbar := SurfaceCard.outlined(
+      padding: EdgeInsets.all(Spacing.remUnits(0.75)),
+      child: Row(
+        wrap: .lines,
+        distribute: .between,
+        align: .center,
+        gap: .regular,
+        children: [
+          Row(
+            wrap: .lines,
+            align: .center,
+            gap: .regular,
+            children: [
+              Column(
+                gap: .none,
+                children: [
+                  Text(level: .heading, heading: 1, content: title),
+                  Text(level: .caption, tone: .muted, content: subtitle),
+                ],
+              ),
+              DropdownButton<String>(
+                options: exampleOptions(),
+                selected: initialExample.id,
+                name: "example",
+                ariaLabel: "Starter example",
+                hooks: [Hook.data(WorkbenchMark.exampleSelect)],
+              ),
+              DropdownButton<String>(
+                options: targetOptions(),
+                selected: initialTarget.name,
+                name: "target",
+                ariaLabel: "Target runtime",
+                hooks: [Hook.data(WorkbenchMark.targetSelect)],
+              ),
+            ],
+          ),
+          Row(
+            wrap: .lines,
+            align: .center,
+            gap: .tight,
+            children: [
+              TonalButton(
+                "Copilot: On",
+                icon: .sparkles,
+                small: true,
+                pressed: copilotAvailable,
+                hooks: [Hook.data(WorkbenchMark.copilotToggle)],
+              ),
+              TonalButton(
+                "Format",
+                icon: .wandSparkles,
+                small: true,
+                hooks: [Hook.data(WorkbenchMark.fmtBtn)],
+              ),
+              OutlinedButton(
+                "Check",
+                icon: .check,
+                small: true,
+                hooks: [Hook.data(WorkbenchMark.checkBtn)],
+              ),
+              FilledButton(
+                "Run",
+                icon: .play,
+                small: true,
+                shortcut: "Cmd+Enter",
+                hooks: [Hook.data(WorkbenchMark.runBtn)],
+              ),
+              OutlinedButton(
+                "Share",
+                icon: .share2,
+                small: true,
+                hooks: [Hook.data(WorkbenchMark.shareBtn)],
+              ),
+            ],
+          ),
+        ],
+      ),
+    )
+
+    permalinkBanner := HookRegion(
+      hooks: [Hook.data(WorkbenchMark.permalinkBox), if initialSlug == null: Hook.hidden()],
+      child: SurfaceCard.filled(
+        padding: EdgeInsets.only(top: Spacing.remUnits(0.5), right: Spacing.remUnits(0.75), bottom: Spacing.remUnits(0.5), left: Spacing.remUnits(0.75)),
+        child: Row(
+          wrap: .lines,
+          align: .center,
+          gap: .regular,
+          children: [
+            Badge.tag(.accent, "Permalink"),
+            Text.hooked(initialPermalink, hooks: [Hook.data(WorkbenchMark.permalinkText)], level: .code),
+          ],
+        ),
+      ),
+    )
+
+    editorMirror := HookRegion(
+      hooks: [Hook.data(WorkbenchMark.mirror), Hook.inert()],
+      child: Text.spanned(
+        runs: [
+          Text.hooked(initialCode, hooks: [Hook.data(WorkbenchMark.mirrorPre)], level: .code),
+          Text.hooked("", hooks: [Hook.data(WorkbenchMark.mirrorGhost)], level: .code),
+          Text.hooked("", hooks: [Hook.data(WorkbenchMark.mirrorPost)], level: .code),
+        ],
+      ),
+    )
+
+    codeField := HookRegion(
+      hooks: [Hook.data(WorkbenchMark.editor)],
+      child: TextField(
+        name: "code",
+        value: initialCode,
+        lines: 22,
+        maxLines: 44,
+        placeholder: "Write Datum code... (Tab accepts Qwen4 Copilot, Cmd+Enter runs)",
+      ),
+    )
+
+    ghostBar := HookRegion(
+      hooks: [Hook.data(WorkbenchMark.ghostBar), Hook.hidden()],
+      child: Row(
+        wrap: .lines,
+        distribute: .between,
+        align: .center,
+        gap: .regular,
+        children: [
+          Row(
+            wrap: .lines,
+            align: .center,
+            gap: .tight,
+            children: [
+              Badge.tag(.accent, "Qwen4 Copilot"),
+              Text.hooked("", hooks: [Hook.data(WorkbenchMark.ghostPreview)], level: .code),
+            ],
+          ),
+          Row(
+            align: .center,
+            gap: .tight,
+            children: [
+              TonalButton("Accept (Tab)", small: true, hooks: [Hook.data(WorkbenchMark.ghostAccept)]),
+              OutlinedButton("Dismiss (Esc)", small: true, hooks: [Hook.data(WorkbenchMark.ghostDismiss)]),
+            ],
+          ),
+        ],
+      ),
+    )
+
+    codePane := HookRegion(
+      hooks: [Hook.data(WorkbenchMark.paneCode)],
+      child: SurfaceCard.outlined(
+        padding: EdgeInsets.all(Spacing.remUnits(0.75)),
+        child: Column(
+          gap: .regular,
+          children: [
+            Row(
+              wrap: .lines,
+              distribute: .between,
+              align: .center,
+              gap: .regular,
+              children: [
+                Row(
+                  align: .center,
+                  gap: .tight,
+                  children: [
+                    Icon.small(.codeXml),
+                    Text(level: .heading, heading: 2, content: "Code"),
+                  ],
+                ),
+                Row(
+                  align: .center,
+                  gap: .regular,
+                  children: [
+                    Text.hooked(
+                      copilotAvailable ? "Qwen4 ready" : "Copilot paused",
+                      hooks: [Hook.data(WorkbenchMark.copilotBadge)],
+                      level: .caption,
+                    ),
+                    Text.hooked("Ln 1, Col 1", hooks: [Hook.data(WorkbenchMark.cursorPos)], level: .caption),
+                  ],
+                ),
+              ],
+            ),
+            HookRegion(
+              hooks: [Hook.data(WorkbenchMark.editorWrap)],
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: .rem(26.0)),
+                child: Stack(
+                  width: .fill,
+                  clip: true,
+                  children: [
+                    editorMirror,
+                    codeField,
+                  ],
+                ),
+              ),
+            ),
+            ghostBar,
+          ],
+        ),
+      ),
+    )
+
+    initialDiagRows: [Widget] = run != null
+      ? run.diagnostics.map((d: PlaygroundDiag) Widget => OutlinedButton(
+          "{d.file}:{d.line}:{d.col} — {d.message}",
+          small: true,
+          hooks: [
+            Hook.data(WorkbenchMark.diagRow),
+            Hook.data(WorkbenchMark.diagLine, value: d.line.toString()),
+            Hook.data(WorkbenchMark.diagCol, value: d.col.toString()),
+          ],
+        ))
+      : []
+
+    diagPanel := HookRegion(
+      hooks: [Hook.data(WorkbenchMark.diagList), if !hasDiags: Hook.hidden()],
+      child: Column(
+        gap: .tight,
+        children: initialDiagRows,
+      ),
+    )
+
+    previewPanel := HookRegion(
+      hooks: [Hook.data(WorkbenchMark.previewWrap), if !hasPreview: Hook.hidden()],
+      child: SurfaceCard.filled(
+        padding: EdgeInsets.all(Spacing.remUnits(0.5)),
+        child: Column(
+          gap: .tight,
+          children: [
+            Text(level: .label, tone: .muted, content: "Live Preview"),
+            Media(
+              kind: .frame(Frame(
+                source: previewSrc,
+                title: "Datum Playground Live Result",
+                rights: [.scripts, .sameOrigin],
+              )),
+            ),
+          ],
+        ),
+      ),
+    )
+
+    resultPane := HookRegion(
+      hooks: [Hook.data(WorkbenchMark.paneResult)],
+      child: SurfaceCard.outlined(
+        padding: EdgeInsets.all(Spacing.remUnits(0.75)),
+        child: Column(
+          gap: .regular,
+          children: [
+            Row(
+              wrap: .lines,
+              distribute: .between,
+              align: .center,
+              gap: .regular,
+              children: [
+                Row(
+                  align: .center,
+                  gap: .tight,
+                  children: [
+                    Icon.small(.terminal),
+                    Text(level: .heading, heading: 2, content: "Result"),
+                  ],
+                ),
+                Row(
+                  align: .center,
+                  gap: .regular,
+                  children: [
+                    HookRegion(
+                      hooks: [Hook.data(WorkbenchMark.statusBadge)],
+                      child: Badge.tag(
+                        match {
+                          run == null => .neutral
+                          runOk => .success
+                          _ => .danger
+                        },
+                        initialStatus,
+                      ),
+                    ),
+                    Text.hooked(initialTiming, hooks: [Hook.data(WorkbenchMark.timingText)], level: .caption),
+                  ],
+                ),
+              ],
+            ),
+            diagPanel,
+            previewPanel,
+            Column(
+              gap: .tight,
+              children: [
+                Text(level: .label, tone: .muted, content: "Output"),
+                HookRegion(
+                  hooks: [Hook.data(WorkbenchMark.stdoutBox)],
+                  child: CodeBlock(
+                    lines: [
+                      [CodeSpan(text: initialStdout)],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            HookRegion(
+              hooks: [Hook.data(WorkbenchMark.stderrBox), if initialStderr.length == 0: Hook.hidden()],
+              child: Column(
+                gap: .tight,
+                children: [
+                  Text(level: .label, tone: .error, content: "Diagnostics / Stderr"),
+                  CodeBlock(
+                    lines: [
+                      [CodeSpan(text: initialStderr)],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    )
+
+    return WidePage(
+      child: HookRegion(
+        hooks: [
+          Hook.data(WorkbenchMark.root),
+          Hook.data(WorkbenchMark.examplesJson, value: workbenchExamplesJson(examples)),
+          Hook.data(WorkbenchMark.initialTarget, value: initialTarget.name),
+        ],
+        child: Column(
+          gap: .regular,
+          children: [
+            toolbar,
+            permalinkBanner,
+            Grid(
+              columns: .split(50),
+              gap: .regular,
+              padding: .all(.none),
+              children: [
+                codePane,
+                resultPane,
+              ],
+            ),
+          ],
+        ),
+      ),
+    )
+  }
+}

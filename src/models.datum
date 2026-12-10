@@ -1,0 +1,28 @@
+PlaygroundSnippet: Model {
+  slug: String
+  title: String = "Datum Snippet"
+  target: String = "cli"
+  depsJson: String = "[]"
+  code: String = ""
+  createdAtSec: Int = 0
+
+  static indexes() [Index<PlaygroundSnippet>] => [
+    Index<PlaygroundSnippet>.of([.slug]),
+  ]
+}
+
+PlaygroundRun: Model {
+  runId: String
+  target: String = "cli"
+  stdout: String = ""
+  stderr: String = ""
+  widgetHtml: String = ""
+  widgetCss: String = ""
+  wasmBase64: String = ""
+  jsGlue: String = ""
+  createdAtSec: Int = 0
+
+  static indexes() [Index<PlaygroundRun>] => [
+    Index<PlaygroundRun>.of([.runId]),
+  ]
+}

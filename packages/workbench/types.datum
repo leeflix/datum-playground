@@ -1,0 +1,89 @@
+enum PlaygroundTarget {
+  cli
+  wasm
+  widget
+
+  label() String => match self {
+    .cli => "CLI"
+    .wasm => "Browser WASM"
+    .widget => "Widget"
+  }
+
+  static parse(raw: String) PlaygroundTarget => match raw.trim().lowerAscii() {
+    "wasm" => .wasm
+    "widget" => .widget
+    _ => .cli
+  }
+}
+
+PlaygroundDiag {
+  file: String
+  line: Int
+  col: Int
+  severity: String
+  message: String
+  fix: String = ""
+
+  json() Json => .object(JsonObject.of(["file", "line", "col", "severity", "message", "fix"], [.text(file), .integer(line), .integer(col), .text(severity), .text(message), .text(fix)]))
+
+  static fromJson(obj: JsonObject) PlaygroundDiag => PlaygroundDiag(
+    file: obj.text("file") ?? "src/main.datum",
+    line: obj.integer("line") ?? 1,
+    col: obj.integer("col") ?? 1,
+    severity: obj.text("severity") ?? "error",
+    message: obj.text("message") ?? "",
+    fix: obj.text("fix") ?? ""
+  )
+}
+
+PlaygroundExample {
+  id: String
+  title: String
+  subtitle: String
+  target: PlaygroundTarget
+  deps: [String]
+  code: String
+
+  json() Json => .object(JsonObject.of(["id", "title", "subtitle", "target", "deps", "code"], [.text(id), .text(title), .text(subtitle), .text(target.name), Json.texts(deps), .text(code)]))
+}
+
+PlaygroundRunResult {
+  ok: Bool = true
+  stage: String = "ready"
+  runId: String = ""
+  stdout: String = ""
+  stderr: String = ""
+  exitCode: Int = 0
+  compileMs: Int = 0
+  runMs: Int = 0
+  diagnostics: [PlaygroundDiag] = []
+  wasmBase64: String = ""
+  jsGlue: String = ""
+  widgetHtml: String = ""
+  widgetCss: String = ""
+  error: String = ""
+
+  json() Json {
+    obj := JsonObject.of(
+      ["ok", "stage", "runId", "stdout", "stderr", "exitCode", "compileMs", "runMs", "diagnostics"],
+      [.boolean(ok), .text(stage), .text(runId), .text(stdout), .text(stderr), .integer(exitCode), .integer(compileMs), .integer(runMs), .array(diagnostics.map((d) => d.json()))]
+    )
+    if runId.length > 0: obj.set("frameUrl", .text("/run/{runId}/frame"))
+    if error.length > 0: obj.set("error", .text(error))
+    return .object(obj)
+  }
+}
+
+CopilotResult {
+  ok: Bool = true
+  suggestion: String = ""
+  model: String = ""
+  latencyMs: Int = 0
+  error: String = ""
+
+  json() Json {
+    obj := JsonObject.of(["ok", "suggestion", "model", "latencyMs"], [.boolean(ok), .text(suggestion), .text(model), .integer(latencyMs)])
+    if error.length > 0: obj.set("error", .text(error))
+    return .object(obj)
+  }
+}

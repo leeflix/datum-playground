@@ -1,0 +1,161 @@
+extend Env {
+  datumPlaygroundHostUrl: String = ""
+  datumPlaygroundHostKey: String = ""
+  datumQwenUrl: String = "http://127.0.0.1:18080/v1/chat/completions"
+  datumQwenModel: String = "RadixArk-Qwen4-35B-A3B-NVFP4"
+}
+
+PLAYGROUND_TIMEOUT_SECS: Int = 25
+PLAYGROUND_QWEN_SECS: Int = 6
+PLAYGROUND_QWEN_MAX_TOKENS: Int = 64
+
+PlaygroundHostConfig {
+  baseUrl: String
+  key: String
+
+  static resolve() PlaygroundHostConfig? {
+    override := Env.datumPlaygroundHostUrl.trim().removeSuffix("/")
+    if override.length > 0 {
+      return PlaygroundHostConfig(baseUrl: override, key: Env.datumPlaygroundHostKey.trim())
+    }
+    egress := ApiEgress.fromEnvironment()
+    if egress == null: return null
+    base := egress.url.removeSuffix("/egress")
+    return PlaygroundHostConfig(baseUrl: "{base}/playground", key: egress.key)
+  }
+}
+
+PlaygroundHostClient {
+  config: PlaygroundHostConfig
+
+  static open() PlaygroundHostClient {
+    found := PlaygroundHostConfig.resolve()
+    if found == null: Process.abort("Playground host is not configured: DATUM_EGRESS_URL or DATUM_PLAYGROUND_HOST_URL must be set")
+    return PlaygroundHostClient(config: found)
+  }
+
+  static tryOpen() PlaygroundHostClient? {
+    found := PlaygroundHostConfig.resolve()
+    return found == null ? null : PlaygroundHostClient(config: found)
+  }
+
+  post(action: String, body: JsonObject) FormatError!JsonObject {
+    client := HttpClient.start()
+    client.allowPrivate = true
+    client.timeout = Duration.fromSeconds(PLAYGROUND_TIMEOUT_SECS)
+    req := HttpRequest.to("POST", "{config.baseUrl}/{action}", Json.object(body).toText().bytes()).withHeader("content-type", "application/json")
+    if config.key.length > 0: req = req.withHeader(API_EGRESS_KEY, config.key)
+    reply := client.send(Egress.open(), req) catch failure {
+      return JsonObject.of(["ok", "error"], [.boolean(false), .text("Host runner request failed: {failure}")])
+    }
+    parsed := JsonObject.parse(reply.bodyText()) catch failure {
+      return JsonObject.of(["ok", "error"], [.boolean(false), .text("Host runner returned HTTP {reply.status} ({failure}): {reply.bodyText().firstCharacters(200)}")])
+    }
+    if !reply.isSuccess() and parsed.text("error") != null {
+      parsed.set("ok", .boolean(false))
+    }
+    return parsed
+  }
+
+  fmt(code: String) PlaygroundRunResult {
+    payload := JsonObject.of(["code"], [.text(code)])
+    res := post("fmt", payload) catch failure { return PlaygroundRunResult(ok: false, stage: "fmt", error: "fmt JSON error: {failure.code()}") }
+    return PlaygroundRunResult(
+      ok: res.boolean("ok") ?? false,
+      stage: "fmt",
+      stdout: res.text("code") ?? code,
+      stderr: res.text("rawOutput") ?? "",
+      compileMs: res.integer("elapsedMs") ?? 0,
+      diagnostics: res.objects("diagnostics").map((item) => PlaygroundDiag.fromJson(item)),
+      error: res.text("error") ?? ""
+    )
+  }
+
+  check(code: String, target: PlaygroundTarget, deps: [String]) PlaygroundRunResult {
+    payload := JsonObject.of(["code", "kind", "deps"], [.text(code), .text(target.name), Json.texts(deps)])
+    res := post("check", payload) catch failure { return PlaygroundRunResult(ok: false, stage: "check", error: "check JSON error: {failure.code()}") }
+    return PlaygroundRunResult(
+      ok: res.boolean("ok") ?? false,
+      stage: "check",
+      stderr: res.text("rawOutput") ?? "",
+      compileMs: res.integer("elapsedMs") ?? 0,
+      diagnostics: res.objects("diagnostics").map((item) => PlaygroundDiag.fromJson(item)),
+      error: res.text("error") ?? ""
+    )
+  }
+
+  run(code: String, target: PlaygroundTarget, deps: [String]) PlaygroundRunResult {
+    payload := JsonObject.of(["code", "kind", "deps"], [.text(code), .text(target.name), Json.texts(deps)])
+    res := post("run", payload) catch failure { return PlaygroundRunResult(ok: false, stage: "run", error: "run JSON error: {failure.code()}") }
+    ok := res.boolean("ok") ?? false
+    stdout := res.text("stdout") ?? ""
+    widgetHtml := ""
+    widgetCss := ""
+    if ok and target == .widget and stdout.trim().startsWith("\{") {
+      rendered := JsonObject.parse(stdout.trim()) catch failure {
+        printError("widget JSON parse failed: {failure}")
+        JsonObject.empty()
+      }
+      widgetHtml = rendered.text("html") ?? ""
+      widgetCss = rendered.text("css") ?? ""
+    }
+    return PlaygroundRunResult(
+      ok: ok,
+      stage: res.text("stage") ?? "run",
+      stdout: stdout,
+      stderr: res.text("stderr") ?? "",
+      exitCode: res.integer("exitCode") ?? 0,
+      compileMs: res.integer("compileMs") ?? 0,
+      runMs: res.integer("runMs") ?? 0,
+      diagnostics: res.objects("diagnostics").map((item) => PlaygroundDiag.fromJson(item)),
+      wasmBase64: res.text("wasmBase64") ?? "",
+      jsGlue: res.text("jsGlue") ?? "",
+      widgetHtml: widgetHtml,
+      widgetCss: widgetCss,
+      error: res.text("error") ?? ""
+    )
+  }
+}
+
+Qwen4CopilotClient {
+  static complete(prefix: String, suffix: String, maxTokens: Int = 48) CopilotResult {
+    url := Env.datumQwenUrl.trim()
+    if url.length == 0: return CopilotResult(ok: false, error: "DATUM_QWEN_URL is unset")
+    tailPrefix := prefix.length > 3500 ? prefix.substr(prefix.length - 3500, 3500) : prefix
+    headSuffix := suffix.length > 800 ? suffix.firstCharacters(800) : suffix
+    cappedTokens := maxTokens.max(8).min(PLAYGROUND_QWEN_MAX_TOKENS)
+    sysPrompt := "You are a concise Datum language inline code completion engine. Datum syntax rules: NO semicolons, NO // comments, use 'and'/'or' (not &&/||), single-expression bodies use '=> expr', local variable inference uses ':=', String interpolation uses '\{expr}', types use PascalCase and functions use camelCase. Output ONLY the exact code characters to insert at the cursor position, with no markdown fences, no explanation, and no repetition of the prefix."
+    userPrompt := "<|fim_prefix|>{tailPrefix}<|fim_suffix|>{headSuffix}<|fim_middle|>"
+    tempJson := Json.number(0.1) catch failure {
+      printError("tempJson failed: {failure}")
+      Json.integer(0)
+    }
+    body := Json.object(JsonObject.of(["model", "messages", "temperature", "max_tokens", "chat_template_kwargs"], [
+      .text(Env.datumQwenModel),
+      .array([
+        .object(JsonObject.of(["role", "content"], [.text("system"), .text(sysPrompt)])),
+        .object(JsonObject.of(["role", "content"], [.text("user"), .text(userPrompt)])),
+      ]),
+      tempJson,
+      .integer(cappedTokens),
+      .object(JsonObject.of(["enable_thinking"], [.boolean(false)])),
+    ])).toText()
+    client := HttpClient.start()
+    client.allowPrivate = true
+    client.timeout = Duration.fromSeconds(PLAYGROUND_QWEN_SECS)
+    req := HttpRequest.to("POST", url, body.bytes()).withHeader("content-type", "application/json")
+    started := Stopwatch.start()
+    reply := client.send(Egress.open(), req) catch failure {
+      return CopilotResult(ok: false, error: "Qwen4 connection failed: {failure}")
+    }
+    latencyMs := started.elapsed().milliseconds()
+    if !reply.isSuccess(): return CopilotResult(ok: false, latencyMs: latencyMs, error: "Qwen4 returned HTTP {reply.status}")
+    parsed := JsonObject.parse(reply.bodyText()) catch failure {
+      return CopilotResult(ok: false, latencyMs: latencyMs, error: "Qwen4 invalid JSON: {failure.code()}")
+    }
+    choices := parsed.objects("choices")
+    raw := choices.length > 0 ? (choices[0].object("message")?.text("content") ?? "") : ""
+    cleaned := raw.trimEnd().removePrefix("```datum\n").removePrefix("```\n").removePrefix("```").removeSuffix("```")
+    return CopilotResult(ok: true, suggestion: cleaned, model: Env.datumQwenModel, latencyMs: latencyMs)
+  }
+}

@@ -1,0 +1,699 @@
+ExampleMeta {
+  id: String
+  title: String
+  target: String
+  deps: [String]
+  code: String
+}
+
+WorkbenchController {
+  root: Element
+  textarea: Element
+  mirror: Element
+  mirrorPre: Element
+  mirrorGhost: Element
+  mirrorPost: Element
+  ghostBar: Element
+  ghostPreview: Element
+  copilotToggle: Element
+  copilotBadge: Element
+  cursorPos: Element
+  statusBadge: Element
+  timingText: Element
+  diagList: Element
+  previewWrap: Element
+  previewFrame: Element?
+  stdoutBox: Element
+  stderrBox: Element
+  permalinkBox: Element
+  permalinkText: Element
+  examples: [ExampleMeta]
+  currentTarget: String
+  currentDeps: [String]
+  copilotEnabled: Bool = true
+  ghostText: String = ""
+  ghostAnchor: Int = 0
+  debounceId: Int? = null
+  copilotReq: AbortController? = null
+  runReq: AbortController? = null
+
+  attach() void {
+    styleEditorOverlay()
+    syncMirror()
+    updateCursorPos()
+    bindDiagnosticsFromDom()
+
+    textarea.addEventListener("input", (page, event) => handleEditorInput(), ListenerOptions())
+
+    textarea.addEventListener("scroll", (page, event) {
+      mirror.scrollTop = textarea.scrollTop
+      mirror.scrollLeft = textarea.scrollLeft
+    }, ListenerOptions())
+
+    textarea.addEventListener("click", (page, event) {
+      updateCursorPos()
+      maybeDismissOnMove()
+    }, ListenerOptions())
+
+    textarea.addEventListener("keyup", (page, event) {
+      updateCursorPos()
+      if event.key == "ArrowLeft" or event.key == "ArrowRight" or event.key == "ArrowUp" or event.key == "ArrowDown" or event.key == "Home" or event.key == "End" {
+        maybeDismissOnMove()
+      }
+    }, ListenerOptions())
+
+    textarea.addEventListener("keydown", (page, event) => handleKeyDown(event), ListenerOptions())
+
+    if btn := root.querySelector(WorkbenchMark.runBtn.selector()): btn.addEventListener("click", (page, event) => runCode("run"), ListenerOptions())
+    if btn := root.querySelector(WorkbenchMark.checkBtn.selector()): btn.addEventListener("click", (page, event) => runCode("check"), ListenerOptions())
+    if btn := root.querySelector(WorkbenchMark.fmtBtn.selector()): btn.addEventListener("click", (page, event) => formatCode(), ListenerOptions())
+    if btn := root.querySelector(WorkbenchMark.shareBtn.selector()): btn.addEventListener("click", (page, event) => shareSnippet(), ListenerOptions())
+    if btn := root.querySelector(WorkbenchMark.copilotToggle.selector()): btn.addEventListener("click", (page, event) => toggleCopilot(), ListenerOptions())
+    if btn := root.querySelector(WorkbenchMark.ghostAccept.selector()): btn.addEventListener("click", (page, event) => acceptGhost(), ListenerOptions())
+    if btn := root.querySelector(WorkbenchMark.ghostDismiss.selector()): btn.addEventListener("click", (page, event) => clearGhost(), ListenerOptions())
+
+    root.addEventListener("change", (page, event) => handleRootChange(event), ListenerOptions())
+  }
+
+  styleEditorOverlay() void {
+    textarea.style.setProperty("font-family", "ui-monospace, SFMono-Regular, monospace")
+    textarea.style.setProperty("font-size", "0.9rem")
+    textarea.style.setProperty("line-height", "1.55")
+    textarea.style.setProperty("min-height", "26rem")
+    textarea.style.position = "relative"
+    textarea.style.zIndex = "2"
+    textarea.style.backgroundColor = "transparent"
+    textarea.style.setProperty("resize", "none")
+
+    cs := window().getComputedStyle(textarea)
+    mirror.style.position = "absolute"
+    mirror.style.inset = "0"
+    mirror.style.zIndex = "1"
+    mirror.style.pointerEvents = "none"
+    mirror.style.overflow = "hidden"
+    mirror.style.whiteSpace = "pre-wrap"
+    mirror.style.setProperty("word-break", "break-word")
+    mirror.style.setProperty("box-sizing", "border-box")
+    mirror.style.setProperty("font-family", cs.getPropertyValue("font-family"))
+    mirror.style.fontSize = cs.getPropertyValue("font-size")
+    mirror.style.lineHeight = cs.getPropertyValue("line-height")
+    mirror.style.paddingTop = cs.getPropertyValue("padding-top")
+    mirror.style.paddingBottom = cs.getPropertyValue("padding-bottom")
+    mirror.style.setProperty("padding-left", cs.getPropertyValue("padding-left"))
+    mirror.style.setProperty("padding-right", cs.getPropertyValue("padding-right"))
+    mirror.style.setProperty("border", "1px solid transparent")
+
+    mirrorPre.style.setProperty("color", "transparent")
+    mirrorPost.style.setProperty("color", "transparent")
+    mirrorGhost.style.setProperty("color", "#0284c7")
+    mirrorGhost.style.opacity = "0.72"
+    mirrorGhost.style.setProperty("font-weight", "600")
+
+    if frame := previewFrame {
+      frame.style.width = "100%"
+      frame.style.setProperty("min-height", "16rem")
+      frame.style.setProperty("border", "1px solid #cbd5e1")
+      frame.style.setProperty("border-radius", "8px")
+    }
+  }
+
+  bindDiagnosticsFromDom() void {
+    rows := diagList.querySelectorAll(WorkbenchMark.diagRow.selector())
+    for i in 0..rows.length {
+      if row := rows.item(i) {
+        lineNum := Int.parse(row.getAttribute(WorkbenchMark.diagLine.hookName()) ?? "1") catch failure {
+          printError("diagLine parse failed: {failure}")
+          1
+        }
+        colNum := Int.parse(row.getAttribute(WorkbenchMark.diagCol.hookName()) ?? "1") catch failure {
+          printError("diagCol parse failed: {failure}")
+          1
+        }
+        row.addEventListener("click", (page, event) => jumpToLineCol(lineNum, colNum), ListenerOptions())
+      }
+    }
+  }
+
+  handleRootChange(event: PageEvent) void {
+    target := clientElement(event.target)
+    if target == null: return
+    name := target.getAttribute("name") ?? ""
+    if name == "example" or target.closest(WorkbenchMark.exampleSelect.selector()) != null {
+      exId := target.value
+      for ex in examples {
+        if ex.id == exId {
+          loadExample(ex)
+          return
+        }
+      }
+      return
+    }
+    if name == "target" or target.closest(WorkbenchMark.targetSelect.selector()) != null {
+      nextTarget := target.value
+      if nextTarget.length > 0 {
+        setTarget(nextTarget)
+      }
+    }
+  }
+
+  loadExample(ex: ExampleMeta) void {
+    clearGhost()
+    textarea.value = ex.code
+    currentTarget = ex.target
+    currentDeps = ex.deps
+    if targetSel := root.querySelector("select[name=\"target\"]") {
+      targetSel.value = ex.target
+    }
+    clearDiagnostics()
+    syncMirror()
+    updateCursorPos()
+    setStatus("Ready", "Loaded example: {ex.title}")
+  }
+
+  setTarget(nextTarget: String) void {
+    currentTarget = nextTarget
+    currentDeps = match nextTarget {
+      "wasm" => ["web-client"]
+      "widget" => ["widgets", "engine", "theme"]
+      _ => []
+    }
+  }
+
+  handleEditorInput() void {
+    clearGhost()
+    syncMirror()
+    updateCursorPos()
+    scheduleCopilot()
+  }
+
+  maybeDismissOnMove() void {
+    if ghostText.length == 0: return
+    caret := clampedCaret()
+    if caret != ghostAnchor {
+      clearGhost()
+    }
+  }
+
+  handleKeyDown(event: PageEvent) void {
+    if (event.metaKey or event.ctrlKey) and event.key == "Enter" {
+      event.preventDefault()
+      runCode("run")
+      return
+    }
+    if event.key == "Tab" {
+      event.preventDefault()
+      if ghostText.length > 0 {
+        acceptGhost()
+      } else {
+        insertAtCaret("  ")
+      }
+      return
+    }
+    if event.key == "Escape" and ghostText.length > 0 {
+      event.preventDefault()
+      clearGhost()
+    }
+  }
+
+  insertAtCaret(text: String) void {
+    code := textarea.value
+    start := clampedCaret()
+    end := (textarea.selectionEnd ?? start).clamp(start, code.length)
+    before := code.substr(0, start)
+    after := code.substr(end, code.length - end)
+    textarea.value = "{before}{text}{after}"
+    nextPos := start + text.length
+    textarea.setSelectionRange(nextPos, nextPos)
+    syncMirror()
+    updateCursorPos()
+  }
+
+  acceptGhost() void {
+    if ghostText.length == 0: return
+    accepted := ghostText
+    clearGhost()
+    insertAtCaret(accepted)
+    copilotBadge.textContent = "Qwen4 accepted"
+    scheduleCopilot()
+  }
+
+  clearGhost() void {
+    if timer := debounceId {
+      window().clearTimeout(timer)
+      debounceId = null
+    }
+    if req := copilotReq {
+      req.abort()
+      copilotReq = null
+    }
+    ghostText = ""
+    ghostBar.hidden = true
+    ghostPreview.textContent = ""
+    syncMirror()
+  }
+
+  toggleCopilot() void {
+    copilotEnabled = !copilotEnabled
+    if !copilotEnabled {
+      clearGhost()
+      copilotToggle.textContent = "Copilot: Off"
+      copilotBadge.textContent = "Copilot paused"
+    } else {
+      copilotToggle.textContent = "Copilot: On"
+      copilotBadge.textContent = "Qwen4 ready"
+      scheduleCopilot()
+    }
+  }
+
+  scheduleCopilot() void {
+    if !copilotEnabled: return
+    if timer := debounceId {
+      window().clearTimeout(timer)
+      debounceId = null
+    }
+    if req := copilotReq {
+      req.abort()
+      copilotReq = null
+    }
+    code := textarea.value
+    caret := clampedCaret()
+    if code.trim().length == 0 or caret == 0: return
+    if !isEndOfLine(code, caret): return
+    debounceId = browserTimer(220, (page) {
+      debounceId = null
+      requestCopilot()
+    })
+  }
+
+  isEndOfLine(code: String, caret: Int) Bool {
+    if caret >= code.length: return true
+    b := code.byteAt(caret)
+    return b == '\n' or b == '\r'
+  }
+
+  requestCopilot() void {
+    if !copilotEnabled: return
+    code := textarea.value
+    caret := clampedCaret()
+    if !isEndOfLine(code, caret): return
+    prefix := code.substr(0, caret)
+    suffix := code.substr(caret, code.length - caret)
+    anchor := caret
+    copilotBadge.textContent = "Qwen4 thinking..."
+    payload := JsonObject.of(
+      ["prefix", "suffix", "maxTokens"],
+      [.text(prefix), .text(suffix), .integer(48)],
+    ).toText()
+    copilotReq = browserPostJson("/api/copilot", payload, (page, resp) {
+      copilotReq = null
+      if !copilotEnabled: return
+      if textarea.value != code or clampedCaret() != anchor: return
+      parsed := Json.parse(resp.text) catch failure {
+        printError("copilot JSON parse failed: {failure}")
+        copilotBadge.textContent = "Qwen4 error"
+        return
+      }
+      obj := parsed.asObject()
+      if obj == null {
+        copilotBadge.textContent = "Qwen4 ready"
+        return
+      }
+      ok := obj.boolean("ok") ?? false
+      suggestion := obj.text("suggestion") ?? ""
+      latencyMs := obj.integer("latencyMs") ?? 0
+      if !ok or suggestion.trim().length == 0 {
+        copilotBadge.textContent = "Qwen4 ready"
+        return
+      }
+      ghostText = suggestion
+      ghostAnchor = anchor
+      ghostBar.hidden = false
+      ghostPreview.textContent = suggestion.replaceAll("\n", " ↵ ")
+      copilotBadge.textContent = "Qwen4 {latencyMs} ms"
+      syncMirror()
+    }, (page, fail) {
+      copilotReq = null
+      printError("copilot request failed: {fail}")
+      copilotBadge.textContent = "Qwen4 ready"
+    })
+  }
+
+  runCode(mode: String) void {
+    if req := runReq {
+      req.abort()
+      runReq = null
+    }
+    code := textarea.value
+    if code.trim().length == 0: return
+    endpoint := mode == "check" ? "/api/check" : "/api/run"
+    setStatus(mode == "check" ? "Checking..." : "Running...", "Compiling {currentTarget}...")
+    clearDiagnostics()
+    payload := JsonObject.of(
+      ["code", "target", "deps"],
+      [.text(code), .text(currentTarget), Json.texts(currentDeps)],
+    ).toText()
+    runReq = browserPostJson(endpoint, payload, (page, resp) {
+      runReq = null
+      parsed := Json.parse(resp.text) catch failure {
+        printError("run JSON parse failed: {failure}")
+        setStatus("Error", "Invalid server JSON response")
+        return
+      }
+      if obj := parsed.asObject() {
+        applyRunResult(obj, mode)
+      }
+    }, (page, fail) {
+      runReq = null
+      printError("run request failed: {fail}")
+      setStatus("Error", "HTTP {fail.status ?? 0}")
+      setBoxText(stderrBox, fail.text.length > 0 ? fail.text : "Request failed")
+      stderrBox.hidden = false
+    })
+  }
+
+  formatCode() void {
+    code := textarea.value
+    payload := JsonObject.of(["code"], [.text(code)]).toText()
+    setStatus("Formatting...", "Running datum fmt...")
+    _ := browserPostJson("/api/fmt", payload, (page, resp) {
+      parsed := Json.parse(resp.text) catch failure {
+        printError("fmt JSON parse failed: {failure}")
+        setStatus("Error", "Format response decode failed")
+        return
+      }
+      if obj := parsed.asObject() {
+        ok := obj.boolean("ok") ?? false
+        if ok {
+          formatted := obj.text("code") ?? code
+          textarea.value = formatted
+          clearGhost()
+          syncMirror()
+          updateCursorPos()
+          setStatus("Formatted", "Formatted via datum fmt")
+        } else {
+          errMsg := obj.text("error") ?? "Format failed"
+          setStatus("Error", errMsg)
+          setBoxText(stderrBox, errMsg)
+          stderrBox.hidden = false
+        }
+      }
+    }, (page, fail) {
+      printError("fmt request failed: {fail}")
+      setStatus("Error", "Format HTTP {fail.status ?? 0}")
+    })
+  }
+
+  shareSnippet() void {
+    code := textarea.value
+    payload := JsonObject.of(
+      ["code", "target", "deps", "title"],
+      [.text(code), .text(currentTarget), Json.texts(currentDeps), .text("Datum Playground Snippet")],
+    ).toText()
+    setStatus("Saving...", "Creating permalink...")
+    _ := browserPostJson("/api/snippets", payload, (page, resp) {
+      parsed := Json.parse(resp.text) catch failure {
+        printError("share JSON parse failed: {failure}")
+        setStatus("Error", "Share decode failed")
+        return
+      }
+      if obj := parsed.asObject() {
+        ok := obj.boolean("ok") ?? false
+        slug := obj.text("slug") ?? ""
+        if ok and slug.length > 0 {
+          relUrl := "/?s={slug}"
+          window().history.replaceState(null, "", relUrl)
+          permalinkText.textContent = relUrl
+          permalinkBox.hidden = false
+          fullUrl := "{window().location.origin}{relUrl}"
+          browserWriteText(fullUrl, (p, copied) {})
+          setStatus("Shared", "Saved permalink {relUrl}")
+        } else {
+          setStatus("Error", obj.text("error") ?? "Share failed")
+        }
+      }
+    }, (page, fail) {
+      printError("share request failed: {fail}")
+      setStatus("Error", "Share HTTP {fail.status ?? 0}")
+    })
+  }
+
+  applyRunResult(obj: JsonObject, mode: String) void {
+    ok := obj.boolean("ok") ?? false
+    runId := obj.text("runId") ?? ""
+    stdout := obj.text("stdout") ?? ""
+    stderr := obj.text("stderr") ?? ""
+    errMsg := obj.text("error") ?? ""
+    compileMs := obj.integer("compileMs") ?? 0
+    runMs := obj.integer("runMs") ?? 0
+    widgetHtml := obj.text("widgetHtml") ?? ""
+    wasmBase64 := obj.text("wasmBase64") ?? ""
+    diags := obj.objects("diagnostics")
+
+    timing := mode == "check"
+      ? "check {compileMs} ms"
+      : "compile {compileMs} ms · run {runMs} ms"
+    setStatus(ok ? "OK" : "Error", timing)
+
+    outShown := match {
+      stdout.length > 0 => stdout
+      ok and mode == "check" => "Typecheck passed with 0 errors."
+      ok and (widgetHtml.length > 0 or wasmBase64.length > 0) => "(rendered in Live Preview above)"
+      ok => "(program exited cleanly with no stdout)"
+      _ => "(build/run failed — see diagnostics below)"
+    }
+    setBoxText(stdoutBox, outShown)
+
+    combinedErr := stderr.length > 0 ? stderr : errMsg
+    if combinedErr.length > 0 {
+      setBoxText(stderrBox, combinedErr)
+      stderrBox.hidden = false
+    } else {
+      setBoxText(stderrBox, "")
+      stderrBox.hidden = true
+    }
+
+    renderDiagnostics(diags)
+
+    hasPreview := ok and runId.length > 0 and (widgetHtml.length > 0 or wasmBase64.length > 0)
+    if hasPreview {
+      previewWrap.hidden = false
+      if frame := previewFrame {
+        frame.src = "/run/{runId}/frame"
+      }
+    } else {
+      previewWrap.hidden = true
+      if frame := previewFrame {
+        frame.src = "about:blank"
+      }
+    }
+  }
+
+  clearDiagnostics() void {
+    diagList.replaceChildren()
+    diagList.hidden = true
+  }
+
+  renderDiagnostics(diags: [JsonObject]) void {
+    diagList.replaceChildren()
+    if diags.length == 0 {
+      diagList.hidden = true
+      return
+    }
+    diagList.hidden = false
+    for d in diags {
+      file := d.text("file") ?? "src/main.datum"
+      lineNum := d.integer("line") ?? 1
+      colNum := d.integer("col") ?? 1
+      msg := d.text("message") ?? ""
+      fix := d.text("fix") ?? ""
+      btn := document().createElement("button")
+      btn.setAttribute("type", "button")
+      btn.setAttribute(WorkbenchMark.diagRow.hookName(), "")
+      btn.setAttribute(WorkbenchMark.diagLine.hookName(), lineNum.toString())
+      btn.setAttribute(WorkbenchMark.diagCol.hookName(), colNum.toString())
+      btn.style.width = "100%"
+      btn.style.setProperty("text-align", "left")
+      btn.style.setProperty("padding", "0.5rem 0.75rem")
+      btn.style.setProperty("border", "1px solid #ef4444")
+      btn.style.setProperty("border-radius", "8px")
+      btn.style.setProperty("background", "transparent")
+      btn.style.setProperty("color", "#dc2626")
+      btn.style.setProperty("cursor", "pointer")
+      btn.style.setProperty("font-family", "monospace")
+      btn.style.setProperty("font-size", "0.85rem")
+      btn.textContent = fix.length > 0
+        ? "{file}:{lineNum}:{colNum} — {msg} (Hint: {fix})"
+        : "{file}:{lineNum}:{colNum} — {msg}"
+      btn.addEventListener("click", (page, event) => jumpToLineCol(lineNum, colNum), ListenerOptions())
+      diagList.appendChild(btn)
+    }
+  }
+
+  jumpToLineCol(targetLine: Int, targetCol: Int) void {
+    code := textarea.value
+    line := 1
+    offset := 0
+    while offset < code.length and line < targetLine {
+      if code.byteAt(offset) == '\n' {
+        line += 1
+      }
+      offset += 1
+    }
+    col := 1
+    while offset < code.length and col < targetCol and code.byteAt(offset) != '\n' {
+      offset += 1
+      col += 1
+    }
+    textarea.focus(FocusOptions(preventScroll: false))
+    textarea.setSelectionRange(offset, offset)
+    updateCursorPos()
+    syncMirror()
+  }
+
+  setStatus(statusLabel: String, timingLabel: String) void {
+    statusBadge.textContent = statusLabel
+    timingText.textContent = timingLabel
+  }
+
+  setBoxText(box: Element, text: String) void {
+    if target := box.querySelector("code") ?? box.querySelector("pre") {
+      target.textContent = text
+    } else {
+      box.textContent = text
+    }
+  }
+
+  clampedCaret() Int {
+    len := textarea.value.length
+    raw := textarea.selectionStart ?? len
+    return raw.clamp(0, len)
+  }
+
+  syncMirror() void {
+    code := textarea.value
+    caret := clampedCaret()
+    pre := code.substr(0, caret)
+    post := code.substr(caret, code.length - caret)
+    mirrorPre.textContent = pre
+    mirrorGhost.textContent = ghostText
+    mirrorPost.textContent = post
+    mirror.scrollTop = textarea.scrollTop
+    mirror.scrollLeft = textarea.scrollLeft
+  }
+
+  updateCursorPos() void {
+    code := textarea.value
+    caret := clampedCaret()
+    line := 1
+    col := 1
+    for i in 0..caret {
+      if code.byteAt(i) == '\n' {
+        line += 1
+        col = 1
+      } else {
+        col += 1
+      }
+    }
+    cursorPos.textContent = "Ln {line}, Col {col}"
+  }
+}
+
+parseExampleMeta(raw: String) [ExampleMeta] {
+  parsed := Json.parse(raw) catch failure {
+    printError("examples JSON parse failed: {failure}")
+    return []
+  }
+  items: [Json] = match parsed {
+    .array(arr) => arr
+    _ => []
+  }
+  out: [ExampleMeta] = []
+  for item in items {
+    if obj := item.asObject() {
+      deps: [String] = []
+      for d in obj.items("deps") ?? [] {
+        if txt := d.textValue(): deps.push(txt)
+      }
+      out.push(ExampleMeta(
+        id: obj.text("id") ?? "",
+        title: obj.text("title") ?? "",
+        target: obj.text("target") ?? "cli",
+        deps: deps,
+        code: obj.text("code") ?? "",
+      ))
+    }
+  }
+  return out
+}
+
+bindWorkbenches() void {
+  roots := document().querySelectorAll(WorkbenchMark.root.selector())
+  for i in 0..roots.length {
+    root := roots.item(i)
+    if root == null or root.hasAttribute("data-pg-bound"): continue
+    textarea := root.querySelector("{WorkbenchMark.editor.selector()} textarea")
+    mirror := root.querySelector(WorkbenchMark.mirror.selector())
+    mirrorPre := root.querySelector(WorkbenchMark.mirrorPre.selector())
+    mirrorGhost := root.querySelector(WorkbenchMark.mirrorGhost.selector())
+    mirrorPost := root.querySelector(WorkbenchMark.mirrorPost.selector())
+    ghostBar := root.querySelector(WorkbenchMark.ghostBar.selector())
+    ghostPreview := root.querySelector(WorkbenchMark.ghostPreview.selector())
+    copilotToggle := root.querySelector(WorkbenchMark.copilotToggle.selector())
+    copilotBadge := root.querySelector(WorkbenchMark.copilotBadge.selector())
+    cursorPos := root.querySelector(WorkbenchMark.cursorPos.selector())
+    statusBadge := root.querySelector(WorkbenchMark.statusBadge.selector())
+    timingText := root.querySelector(WorkbenchMark.timingText.selector())
+    diagList := root.querySelector(WorkbenchMark.diagList.selector())
+    previewWrap := root.querySelector(WorkbenchMark.previewWrap.selector())
+    stdoutBox := root.querySelector(WorkbenchMark.stdoutBox.selector())
+    stderrBox := root.querySelector(WorkbenchMark.stderrBox.selector())
+    permalinkBox := root.querySelector(WorkbenchMark.permalinkBox.selector())
+    permalinkText := root.querySelector(WorkbenchMark.permalinkText.selector())
+    if textarea == null or mirror == null or mirrorPre == null or mirrorGhost == null or mirrorPost == null or ghostBar == null or ghostPreview == null or copilotToggle == null or copilotBadge == null or cursorPos == null or statusBadge == null or timingText == null or diagList == null or previewWrap == null or stdoutBox == null or stderrBox == null or permalinkBox == null or permalinkText == null {
+      continue
+    }
+    root.setAttribute("data-pg-bound", "1")
+    examplesRaw := root.getAttribute(WorkbenchMark.examplesJson.hookName()) ?? "[]"
+    examples := parseExampleMeta(examplesRaw)
+    initTarget := root.getAttribute(WorkbenchMark.initialTarget.hookName()) ?? "cli"
+    initDeps := match initTarget {
+      "wasm" => ["web-client"]
+      "widget" => ["widgets", "engine", "theme"]
+      _ => []
+    }
+    for ex in examples {
+      if ex.code == textarea.value {
+        initDeps = ex.deps
+        break
+      }
+    }
+    ctrl := WorkbenchController(
+      root: root,
+      textarea: textarea,
+      mirror: mirror,
+      mirrorPre: mirrorPre,
+      mirrorGhost: mirrorGhost,
+      mirrorPost: mirrorPost,
+      ghostBar: ghostBar,
+      ghostPreview: ghostPreview,
+      copilotToggle: copilotToggle,
+      copilotBadge: copilotBadge,
+      cursorPos: cursorPos,
+      statusBadge: statusBadge,
+      timingText: timingText,
+      diagList: diagList,
+      previewWrap: previewWrap,
+      previewFrame: previewWrap.querySelector("iframe"),
+      stdoutBox: stdoutBox,
+      stderrBox: stderrBox,
+      permalinkBox: permalinkBox,
+      permalinkText: permalinkText,
+      examples: examples,
+      currentTarget: initTarget,
+      currentDeps: initDeps,
+    )
+    ctrl.attach()
+  }
+}
+
+main() void => clientIslandRun((page) {}, (page) => bindWorkbenches())

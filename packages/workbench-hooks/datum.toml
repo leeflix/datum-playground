@@ -1,0 +1,5 @@
+[package]
+name = "workbench-hooks"
+description = "Shared DataHook attributes for the Datum Playground Result <- Code workbench."
+
+[dependencies]

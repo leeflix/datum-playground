@@ -1,0 +1,34 @@
+PlaygroundScreen: Screen {
+  static path() String => "/"
+  static default() Bool => true
+  static canSee(ctx: Context) HandlerError!Bool => true
+  static title() Words? => "Datum Playground"
+
+  build(ctx: Context) HandlerError!Widget {
+    examples := playgroundExamples()
+    selectedId := ctx.queryParam("ex") ?? "hello"
+    initialExample := playgroundExampleById(selectedId)
+    initialCode := initialExample.code
+    initialTarget := initialExample.target
+    initialSlug: String? = null
+
+    if slug := ctx.queryParam("s") {
+      if playgroundSlugOk(slug) {
+        if saved := ctx.asSystem(() HandlerError!PlaygroundSnippet? => PlaygroundSnippet.query().equal(.slug, slug).first())? {
+          initialCode = saved.code
+          initialTarget = PlaygroundTarget.parse(saved.target)
+          initialSlug = saved.slug
+        }
+      }
+    }
+
+    return WorkbenchView(
+      examples: examples,
+      initialExample: initialExample,
+      initialCode: initialCode,
+      initialTarget: initialTarget,
+      initialSlug: initialSlug,
+      copilotAvailable: true,
+    )
+  }
+}

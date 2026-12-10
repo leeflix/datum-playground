@@ -1,0 +1,12 @@
+PlaygroundApp: App {
+  defaultLocale() Locale => .en
+  locales() { Locale } => { .en }
+  allowRegistration() Bool => false
+  allowPublicAgentEnrollment() Bool => false
+  trySandbox() Bool => false
+  signInRules() [SignInRule] => []
+  layoutKind(ctx: Context) LayoutKind => .bare
+  theme() Theme => DefaultTheme().branded(PLAYGROUND_BRAND)
+}
+
+PLAYGROUND_BRAND: Brand = Brand(seed: Color.fromSrgb255(14, 165, 233), fonts: Fonts(body: .inter), neutral: .cool, corners: .soft)

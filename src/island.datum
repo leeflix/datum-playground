@@ -1,0 +1,6 @@
+WORKBENCH_ISLAND_MJS: String = assetBuild("../client/workbench/entrypoints/workbench.datum", "workbench.mjs")
+WORKBENCH_ISLAND_WASM: String = assetBuild("../client/workbench/entrypoints/workbench.datum", "workbench.wasm")
+
+WorkbenchIslandPlugin: WebPlugin {
+  boot(ctx: Context) void => registerClientIsland(ctx, "playground-workbench", WorkbenchMark.root.selector(), WORKBENCH_ISLAND_WASM, WORKBENCH_ISLAND_MJS, defer: false)
+}

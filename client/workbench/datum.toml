@@ -1,0 +1,9 @@
+[package]
+name = "workbench-client"
+description = "Browser WASM island for the Datum Playground Result <- Code workbench."
+targets = ["browser"]
+
+[dependencies]
+formats = {}
+"web-client" = {}
+"workbench-hooks" = {}
