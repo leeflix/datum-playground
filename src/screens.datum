@@ -3,6 +3,8 @@ PlaygroundScreen: Screen {
   static default() Bool => true
   static canSee(ctx: Context) HandlerError!Bool => true
   static title() Words? => "Datum Playground"
+  static icon() IconData? => .terminal
+  static showInNav() Bool => false
 
   build(ctx: Context) HandlerError!Widget {
     examples := playgroundExamples()
