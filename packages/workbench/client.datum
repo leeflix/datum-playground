@@ -130,7 +130,7 @@ Qwen4CopilotClient {
       printError("tempJson failed: {failure}")
       Json.integer(0)
     }
-    body := Json.object(JsonObject.of(["model", "messages", "temperature", "max_tokens", "chat_template_kwargs"], [
+    body := Json.object(JsonObject.of(["model", "messages", "temperature", "max_tokens", "stop", "chat_template_kwargs"], [
       .text(Env.datumQwenModel),
       .array([
         .object(JsonObject.of(["role", "content"], [.text("system"), .text(sysPrompt)])),
@@ -138,6 +138,7 @@ Qwen4CopilotClient {
       ]),
       tempJson,
       .integer(cappedTokens),
+      Json.texts(["<|endoftext|>", "<|fim_pad|>", "<|file_separator|>"]),
       .object(JsonObject.of(["enable_thinking"], [.boolean(false)])),
     ])).toText()
     client := HttpClient.start()
@@ -156,6 +157,8 @@ Qwen4CopilotClient {
     choices := parsed.objects("choices")
     raw := choices.length > 0 ? (choices[0].object("message")?.text("content") ?? "") : ""
     cleaned := raw.trimEnd().removePrefix("```datum\n").removePrefix("```\n").removePrefix("```").removeSuffix("```")
+    if fimAt := cleaned.indexOf("<|"): cleaned = cleaned.substr(0, fimAt)
+    cleaned = cleaned.removeSuffix("||").trimEnd()
     return CopilotResult(ok: true, suggestion: cleaned, model: Env.datumQwenModel, latencyMs: latencyMs)
   }
 }

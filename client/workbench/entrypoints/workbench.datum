@@ -452,13 +452,12 @@ WorkbenchController {
   applyRunResult(obj: JsonObject, mode: String) void {
     ok := obj.boolean("ok") ?? false
     runId := obj.text("runId") ?? ""
+    frameUrl := obj.text("frameUrl") ?? ""
     stdout := obj.text("stdout") ?? ""
     stderr := obj.text("stderr") ?? ""
     errMsg := obj.text("error") ?? ""
     compileMs := obj.integer("compileMs") ?? 0
     runMs := obj.integer("runMs") ?? 0
-    widgetHtml := obj.text("widgetHtml") ?? ""
-    wasmBase64 := obj.text("wasmBase64") ?? ""
     diags := obj.objects("diagnostics")
 
     timing := mode == "check"
@@ -469,7 +468,7 @@ WorkbenchController {
     outShown := match {
       stdout.length > 0 => stdout
       ok and mode == "check" => "Typecheck passed with 0 errors."
-      ok and (widgetHtml.length > 0 or wasmBase64.length > 0) => "(rendered in Live Preview above)"
+      ok and frameUrl.length > 0 => "(rendered in Live Preview above)"
       ok => "(program exited cleanly with no stdout)"
       _ => "(build/run failed — see diagnostics below)"
     }
@@ -486,11 +485,11 @@ WorkbenchController {
 
     renderDiagnostics(diags)
 
-    hasPreview := ok and runId.length > 0 and (widgetHtml.length > 0 or wasmBase64.length > 0)
+    hasPreview := ok and frameUrl.length > 0
     if hasPreview {
       previewWrap.hidden = false
       if frame := previewFrame {
-        frame.src = "/run/{runId}/frame"
+        frame.src = frameUrl
       }
     } else {
       previewWrap.hidden = true
