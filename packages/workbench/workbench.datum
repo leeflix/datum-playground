@@ -129,7 +129,7 @@ WorkbenchView: Widget {
     )
 
     permalinkBanner := HookRegion(
-      hooks: [Hook.data(WorkbenchMark.permalinkBox), if initialSlug == null: Hook.hidden()],
+      hooks: [Hook.data(WorkbenchMark.permalinkBox, value: initialSlug == null ? "hidden" : "shown")],
       child: SurfaceCard.filled(
         padding: EdgeInsets.only(top: Spacing.remUnits(0.5), right: Spacing.remUnits(0.75), bottom: Spacing.remUnits(0.5), left: Spacing.remUnits(0.75)),
         child: Row(
@@ -167,7 +167,7 @@ WorkbenchView: Widget {
     )
 
     ghostBar := HookRegion(
-      hooks: [Hook.data(WorkbenchMark.ghostBar), Hook.hidden()],
+      hooks: [Hook.data(WorkbenchMark.ghostBar, value: "hidden")],
       child: Row(
         wrap: .lines,
         distribute: .between,
@@ -263,7 +263,7 @@ WorkbenchView: Widget {
       : []
 
     diagPanel := HookRegion(
-      hooks: [Hook.data(WorkbenchMark.diagList), if !hasDiags: Hook.hidden()],
+      hooks: [Hook.data(WorkbenchMark.diagList, value: hasDiags ? "shown" : "hidden")],
       child: Column(
         gap: .tight,
         children: initialDiagRows,
@@ -271,7 +271,7 @@ WorkbenchView: Widget {
     )
 
     previewPanel := HookRegion(
-      hooks: [Hook.data(WorkbenchMark.previewWrap), if !hasPreview: Hook.hidden()],
+      hooks: [Hook.data(WorkbenchMark.previewWrap, value: hasPreview ? "shown" : "hidden")],
       child: SurfaceCard.filled(
         padding: EdgeInsets.all(Spacing.remUnits(0.5)),
         child: Column(
@@ -348,7 +348,7 @@ WorkbenchView: Widget {
               ],
             ),
             HookRegion(
-              hooks: [Hook.data(WorkbenchMark.stderrBox), if initialStderr.length == 0: Hook.hidden()],
+              hooks: [Hook.data(WorkbenchMark.stderrBox, value: initialStderr.length == 0 ? "hidden" : "shown")],
               child: Column(
                 gap: .tight,
                 children: [

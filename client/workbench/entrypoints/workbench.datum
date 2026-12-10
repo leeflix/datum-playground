@@ -38,6 +38,7 @@ WorkbenchController {
   runReq: AbortController? = null
 
   attach() void {
+    applyInitialVisibility()
     styleEditorOverlay()
     syncMirror()
     updateCursorPos()
@@ -73,6 +74,14 @@ WorkbenchController {
     if btn := root.querySelector(WorkbenchMark.ghostDismiss.selector()): btn.addEventListener("click", (page, event) => clearGhost(), ListenerOptions())
 
     root.addEventListener("change", (page, event) => handleRootChange(event), ListenerOptions())
+  }
+
+  applyInitialVisibility() void {
+    ghostBar.hidden = (ghostBar.getAttribute(WorkbenchMark.ghostBar.hookName()) ?? "hidden") == "hidden"
+    permalinkBox.hidden = (permalinkBox.getAttribute(WorkbenchMark.permalinkBox.hookName()) ?? "hidden") == "hidden"
+    diagList.hidden = (diagList.getAttribute(WorkbenchMark.diagList.hookName()) ?? "hidden") == "hidden"
+    previewWrap.hidden = (previewWrap.getAttribute(WorkbenchMark.previewWrap.hookName()) ?? "hidden") == "hidden"
+    stderrBox.hidden = (stderrBox.getAttribute(WorkbenchMark.stderrBox.hookName()) ?? "hidden") == "hidden"
   }
 
   styleEditorOverlay() void {
