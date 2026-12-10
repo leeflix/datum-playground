@@ -246,7 +246,6 @@ WorkbenchController {
     clearGhost()
     insertAtCaret(accepted)
     copilotBadge.textContent = "Qwen4 accepted"
-    scheduleCopilot()
   }
 
   clearGhost() void {
