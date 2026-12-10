@@ -25,7 +25,7 @@ playgroundPersistRun(ctx: Context, target: PlaygroundTarget, res: PlaygroundRunR
   )
   saved := ctx.asSystem(() HandlerError!Bool => row.saved())?
   if !saved: throw .refused(500, ctx.words("Failed to persist playground run."))
-  return res.with(runId: id)
+  return res.with(runId: id, frameHtml: playgroundFrameHtml(row))
 }
 
 playgroundFrameHtml(run: PlaygroundRun) String {

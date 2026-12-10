@@ -453,6 +453,7 @@ WorkbenchController {
     ok := obj.boolean("ok") ?? false
     runId := obj.text("runId") ?? ""
     frameUrl := obj.text("frameUrl") ?? ""
+    frameHtml := obj.text("frameHtml") ?? ""
     stdout := obj.text("stdout") ?? ""
     stderr := obj.text("stderr") ?? ""
     errMsg := obj.text("error") ?? ""
@@ -468,7 +469,7 @@ WorkbenchController {
     outShown := match {
       stdout.length > 0 => stdout
       ok and mode == "check" => "Typecheck passed with 0 errors."
-      ok and frameUrl.length > 0 => "(rendered in Live Preview above)"
+      ok and (frameHtml.length > 0 or frameUrl.length > 0) => "(rendered in Live Preview above)"
       ok => "(program exited cleanly with no stdout)"
       _ => "(build/run failed — see diagnostics below)"
     }
@@ -485,15 +486,22 @@ WorkbenchController {
 
     renderDiagnostics(diags)
 
-    hasPreview := ok and frameUrl.length > 0
+    hasPreview := ok and (frameHtml.length > 0 or frameUrl.length > 0)
     if hasPreview {
       previewWrap.hidden = false
       if frame := previewFrame {
-        frame.src = frameUrl
+        frame.removeAttribute("loading")
+        if frameHtml.length > 0 {
+          frame.setAttribute("srcdoc", frameHtml)
+        } else {
+          frame.removeAttribute("srcdoc")
+          frame.src = frameUrl
+        }
       }
     } else {
       previewWrap.hidden = true
       if frame := previewFrame {
+        frame.removeAttribute("srcdoc")
         frame.src = "about:blank"
       }
     }

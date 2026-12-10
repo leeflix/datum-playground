@@ -61,6 +61,7 @@ PlaygroundRunResult {
   jsGlue: String = ""
   widgetHtml: String = ""
   widgetCss: String = ""
+  frameHtml: String = ""
   error: String = ""
 
   json() Json {
@@ -69,6 +70,7 @@ PlaygroundRunResult {
       [.boolean(ok), .text(stage), .text(runId), .text(stdout), .text(stderr), .integer(exitCode), .integer(compileMs), .integer(runMs), .array(diagnostics.map((d) => d.json()))]
     )
     if runId.length > 0: obj.set("frameUrl", .text("/run/{runId}/frame"))
+    if frameHtml.length > 0: obj.set("frameHtml", .text(frameHtml))
     if error.length > 0: obj.set("error", .text(error))
     return .object(obj)
   }
