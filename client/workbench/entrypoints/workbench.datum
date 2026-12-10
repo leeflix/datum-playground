@@ -85,6 +85,9 @@ WorkbenchController {
   }
 
   styleEditorOverlay() void {
+    if wrap := root.querySelector(WorkbenchMark.editorWrap.selector()) {
+      wrap.style.position = "relative"
+    }
     textarea.style.setProperty("font-family", "ui-monospace, SFMono-Regular, monospace")
     textarea.style.setProperty("font-size", "0.9rem")
     textarea.style.setProperty("line-height", "1.55")
@@ -560,7 +563,11 @@ WorkbenchController {
   }
 
   setStatus(statusLabel: String, timingLabel: String) void {
-    statusBadge.textContent = statusLabel
+    if lbl := statusBadge.querySelector("span") {
+      lbl.textContent = statusLabel
+    } else {
+      statusBadge.textContent = statusLabel
+    }
     timingText.textContent = timingLabel
   }
 
@@ -640,7 +647,7 @@ bindWorkbenches() void {
   for i in 0..roots.length {
     root := roots.item(i)
     if root == null or root.hasAttribute("data-pg-bound"): continue
-    textarea := root.querySelector("{WorkbenchMark.editor.selector()} textarea")
+    textarea := root.querySelector("textarea[name=\"code\"]") ?? root.querySelector(WorkbenchMark.editor.selector())
     mirror := root.querySelector(WorkbenchMark.mirror.selector())
     mirrorPre := root.querySelector(WorkbenchMark.mirrorPre.selector())
     mirrorGhost := root.querySelector(WorkbenchMark.mirrorGhost.selector())
